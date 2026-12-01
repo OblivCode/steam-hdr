@@ -1,7 +1,15 @@
 """Construct commands and environment changes without performing I/O."""
 
+from collections.abc import Sequence
+from pathlib import Path
+
 from .errors import HDRError
 from .models import DisplayInfo, LaunchOptions, LaunchPlan
+
+
+def is_custom_gamescope(command: Sequence[str]) -> bool:
+    """Recognize a caller-owned Gamescope command, including explicit paths."""
+    return bool(command) and Path(command[0]).name == "gamescope"
 
 
 def launch_plan(options: LaunchOptions, display: DisplayInfo) -> LaunchPlan:
@@ -9,7 +17,7 @@ def launch_plan(options: LaunchOptions, display: DisplayInfo) -> LaunchPlan:
     command = options.command
     changes = {"DXVK_HDR": "1", "PROTON_ENABLE_HDR": "1", "PROTON_ENABLE_AMD_AGS": "1"}
     changes.update(mode_environment(options))
-    if command[0] == "gamescope":
+    if is_custom_gamescope(command):
         return LaunchPlan(tuple(command), tuple(changes.items()))
     if options.mode == "native":
         return LaunchPlan(tuple(command), tuple(changes.items()))
@@ -52,7 +60,7 @@ def launch_plan(options: LaunchOptions, display: DisplayInfo) -> LaunchPlan:
 
 def mode_environment(options: LaunchOptions) -> dict[str, str | None]:
     """Declare mode-owned variables; None explicitly removes inherited values."""
-    native = options.mode == "native" and options.command[0] != "gamescope"
+    native = options.mode == "native" and not is_custom_gamescope(options.command)
     return {
         "PROTON_ENABLE_WAYLAND": "1" if native else None,
         "ENABLE_HDR_WSI": "1" if native else None,

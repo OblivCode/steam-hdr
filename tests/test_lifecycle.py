@@ -103,7 +103,10 @@ def test_native_exit_status_and_restoration(launcher):
     result = launcher.run_cli(
         sys.executable,
         "-c",
-        "import os,sys; assert os.environ['PROTON_ENABLE_WAYLAND']=='1'; sys.exit(17)",
+        "import json,os,sys; "
+        "assert os.environ['PROTON_ENABLE_WAYLAND']=='1'; "
+        "assert json.load(open(os.environ['MOCK_STATE']))['outputs'][0]['hdr']; "
+        "sys.exit(17)",
     )
     assert result.returncode == 17, result.stderr
     assert launcher.log.read_text().splitlines() == [
@@ -120,12 +123,22 @@ def test_dry_run_and_existing_hdr_do_not_toggle(launcher):
     assert launcher.log.read_text() == ""
 
 
-def test_activation_failure_does_not_launch(launcher):
-    launcher.env["FAIL_ENABLE"] = "1"
+@pytest.mark.parametrize("failure", ["FAIL_ENABLE", "IGNORE_ENABLE", "FAIL_AFTER_ENABLE"])
+def test_activation_failure_does_not_launch(launcher, failure):
+    # A successful exit is insufficient: read-back must confirm HDR before launch.
+    # A command may also change HDR before failing, so ownership must permit cleanup.
+    launcher.env[failure] = "1"
     marker = launcher.root / "ran"
     result = launcher.run_cli("touch", str(marker))
     assert result.returncode != 0
     assert not marker.exists()
+    assert not json.loads(launcher.state.read_text())["outputs"][0]["hdr"]
+    state = json.loads((launcher.root / "run/steam-hdr-python/DP-2.json").read_text())
+    assert state == {"managed": False, "users": {}}
+    assert launcher.log.read_text().splitlines() == [
+        "output.DP-2.hdr.enable",
+        "output.DP-2.hdr.disable",
+    ]
 
 
 def test_restore_failure_retains_ownership_for_retry(launcher):

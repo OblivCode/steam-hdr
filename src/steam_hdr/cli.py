@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .display import KScreen
 from .errors import HDRError
-from .launch import apply_environment, launch_plan
+from .launch import apply_environment, is_custom_gamescope, launch_plan
 from .models import ITMOptions, LaunchOptions
 from .process import Supervisor
 from .state import HDRLease
@@ -96,7 +96,7 @@ def parse_options(argv=None) -> LaunchOptions:
         argument_parser.error("missing command")
     itm_overrides = (args.itm_content_nits, args.itm_peak_nits, args.itm_sdr_nits)
     if any(value is not None for value in itm_overrides):
-        if args.mode != "sdr" or args.command[:1] == ["gamescope"]:
+        if args.mode != "sdr" or is_custom_gamescope(args.command):
             argument_parser.error(
                 "--itm-* brightness overrides require --sdr/--itm managed Gamescope mode"
             )
@@ -173,10 +173,12 @@ def main(argv=None) -> int:
                 info.update(command=plan.command, environment=dict(plan.environment))
             print(json.dumps(info, indent=2))
             return 0
-        if (
-            options.mode in ("gamescope", "sdr") or options.command[0] == "gamescope"
-        ) and shutil.which("gamescope") is None:
-            raise HDRError("gamescope is required for this mode")
+        # Custom commands use their requested executable, even when it is outside PATH.
+        gamescope = options.command[0] if is_custom_gamescope(options.command) else None
+        if gamescope is None and options.mode in ("gamescope", "sdr"):
+            gamescope = "gamescope"
+        if gamescope is not None and shutil.which(gamescope) is None:
+            raise HDRError(f"{gamescope} is required for this mode")
         runtime = (
             Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "steam-hdr-python"
         )

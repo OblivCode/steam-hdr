@@ -99,8 +99,9 @@ def test_itm_overrides_require_expansion_mode(launcher):
             result = launcher.run_cli(*mode, flag, "200", "true")
             assert result.returncode == 2
             assert "require --sdr/--itm" in result.stderr
-    result = launcher.run_cli("--sdr", "--itm-peak-nits", "800", "gamescope", "--", "true")
-    assert result.returncode == 2
+    for executable in ("gamescope", str(launcher.bin / "gamescope")):
+        result = launcher.run_cli("--sdr", "--itm-peak-nits", "800", executable, "--", "true")
+        assert result.returncode == 2
     assert launcher.log.read_text() == ""
 
 
@@ -140,3 +141,48 @@ def test_native_does_not_require_gamescope_geometry(launcher):
     launcher.state.write_text(json.dumps(data))
     result = launcher.run_cli("true")
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("mode", [[], ["--gamescope"], ["--sdr"]])
+def test_custom_gamescope_path_preserves_command_and_environment(launcher, mode):
+    custom = launcher.root / "custom" / "gamescope"
+    custom.parent.mkdir()
+    (launcher.bin / "gamescope").rename(custom)
+    # Keep only fake tools in PATH: the explicit executable must work without a bare gamescope.
+    (launcher.bin / "python3").symlink_to(sys.executable)
+    launcher.env["PATH"] = str(launcher.bin)
+    launcher.env.update(PROTON_ENABLE_WAYLAND="conflict", ENABLE_HDR_WSI="conflict")
+    code = "import json,os,sys; print(json.dumps([sys.argv[1], {k:os.environ.get(k) for k in ['PROTON_ENABLE_WAYLAND','ENABLE_HDR_WSI','ENABLE_GAMESCOPE_WSI']}]))"
+    command = (str(custom), "--", sys.executable, "-c", code, "literal $value with spaces")
+    plan = launch_plan(parse_options([*mode, *command]), select_display(snapshot()))
+    assert plan.command == command
+    result = launcher.run_cli(*mode, *command)
+    assert result.returncode == 0, result.stderr
+    value, environment = json.loads(result.stdout)
+    assert value == command[-1]
+    assert environment == {
+        "PROTON_ENABLE_WAYLAND": None,
+        "ENABLE_HDR_WSI": None,
+        "ENABLE_GAMESCOPE_WSI": "1",
+    }
+    assert json.loads((launcher.root / "args").read_text()) == list(command[1:])
+
+
+@pytest.mark.parametrize("mode", [[], ["--gamescope"], ["--sdr"]])
+def test_reported_luminance_does_not_enable_native_itm(launcher, mode):
+    data = snapshot()
+    # Distinct from the fallback: this proves the selected output value is used.
+    data["outputs"][0]["sdr-brightness"] = 300
+    launcher.state.write_text(json.dumps(data))
+    result = launcher.run_cli(*mode, "--dry-run", "true")
+    assert result.returncode == 0, result.stderr
+    command = json.loads(result.stdout)["command"]
+    if not mode:
+        assert command == ["true"]
+    else:
+        assert command[command.index("--hdr-sdr-content-nits") + 1] == "300"
+        assert "--hdr-enabled" in command
+        assert ("--hdr-itm-enabled" in command) == (mode == ["--sdr"])
+        assert ("--hdr-itm-target-nits" in command) == (mode == ["--sdr"])
+    # This checks command construction only; diagnostics must not touch the display.
+    assert launcher.log.read_text() == ""

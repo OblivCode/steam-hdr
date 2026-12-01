@@ -60,10 +60,12 @@ if arg=='-j': print(json.dumps(data)); raise SystemExit()
 _,name,_,action=arg.split('.')
 with open(os.environ['MOCK_LOG'],'a') as f: f.write(arg+'\\n')
 if action=='enable' and os.environ.get('FAIL_ENABLE'): raise SystemExit(7)
+if action=='enable' and os.environ.get('IGNORE_ENABLE'): raise SystemExit()
 if action=='disable' and os.environ.get('FAIL_DISABLE'): raise SystemExit(7)
 for output in data['outputs']:
  if output['name']==name: output['hdr']=action=='enable'
 p.write_text(json.dumps(data))
+if action=='enable' and os.environ.get('FAIL_AFTER_ENABLE'): raise SystemExit(7)
 """)
         fake.chmod(0o755)
         fake = self.bin / "gamescope"
